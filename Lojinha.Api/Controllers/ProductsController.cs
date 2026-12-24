@@ -80,8 +80,8 @@ public sealed class ProductsController(
     }
 
     /// <summary>
-    /// Recebe uma imagem ainda sem produto. Ela só é mantida se o seu ID for enviado ao salvar
-    /// um produto; caso contrário, é apagada depois de uma hora.
+    /// Recebe uma imagem ainda sem uso. Ela só é mantida se o seu ID for enviado ao salvar
+    /// um produto ou a página inicial; caso contrário, é apagada depois de uma hora.
     /// </summary>
     [HttpPost("admin/products/images")]
     [Authorize(Policy = TenantAuthService.AdminPolicy)]
@@ -196,6 +196,7 @@ public sealed class ProductsController(
                     .Where(image => image.Id == imageId
                         && image.TenantId == product.TenantId
                         && image.DiscardedAt == null
+                        && image.HomeTenantId == null
                         && (image.ProductId == null || image.ProductId == product.Id))
                     .ExecuteUpdateAsync(
                         updates => updates

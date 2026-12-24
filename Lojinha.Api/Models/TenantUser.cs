@@ -104,6 +104,16 @@ public sealed class Product
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+public sealed class TenantHome
+{
+    public Guid TenantId { get; set; }
+
+    public string Content { get; set; } = string.Empty;
+
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Imagem enviada pelo lojista, usada em um produto ou em um banner da página inicial.</summary>
 public sealed class ProductImage
 {
     public Guid Id { get; set; }
@@ -111,6 +121,8 @@ public sealed class ProductImage
     public Guid TenantId { get; set; }
 
     public Guid? ProductId { get; set; }
+
+    public Guid? HomeTenantId { get; set; }
 
     public short Position { get; set; }
 

@@ -17,6 +17,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<ProductImage> ProductImages => Set<ProductImage>();
 
+    public DbSet<TenantHome> TenantHomes => Set<TenantHome>();
+
     public DbSet<Category> Categories => Set<Category>();
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -97,6 +99,14 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
                 .OnDelete(DeleteBehavior.SetNull);
         });
 
+        builder.Entity<TenantHome>(entity =>
+        {
+            entity.ToTable("TenantHomes");
+            entity.HasKey(home => home.TenantId);
+            entity.Property(home => home.TenantId).ValueGeneratedNever();
+            entity.Property(home => home.Content).HasColumnType("jsonb").IsRequired();
+        });
+
         builder.Entity<ProductImage>(entity =>
         {
             entity.ToTable("ProductImages");
@@ -107,6 +117,10 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             entity.HasOne<Product>()
                 .WithMany(product => product.Images)
                 .HasForeignKey(image => image.ProductId)
+                .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne<TenantHome>()
+                .WithMany()
+                .HasForeignKey(image => image.HomeTenantId)
                 .OnDelete(DeleteBehavior.SetNull);
         });
 
