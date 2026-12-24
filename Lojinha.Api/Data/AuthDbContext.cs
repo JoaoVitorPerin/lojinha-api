@@ -13,6 +13,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<TenantAddress> TenantAddresses => Set<TenantAddress>();
 
+    public DbSet<Product> Products => Set<Product>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -20,10 +22,16 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
         builder.Entity<TenantRecord>(entity =>
         {
             entity.ToTable("tenants", table => table.ExcludeFromMigrations());
-            entity.HasNoKey();
+            entity.HasKey(tenant => tenant.Id);
             entity.Property(tenant => tenant.Id).HasColumnName("id");
             entity.Property(tenant => tenant.Slug).HasColumnName("slug");
             entity.Property(tenant => tenant.Name).HasColumnName("name");
+            entity.Property(tenant => tenant.WhatsApp).HasColumnName("whatsapp");
+            entity.Property(tenant => tenant.LogoUrl).HasColumnName("logo_url");
+            entity.Property(tenant => tenant.FaviconUrl).HasColumnName("favicon_url");
+            entity.Property(tenant => tenant.PrimaryColor).HasColumnName("primary_color");
+            entity.Property(tenant => tenant.BackgroundColor).HasColumnName("background_color");
+            entity.Property(tenant => tenant.TextColor).HasColumnName("text_color");
             entity.Property(tenant => tenant.CreatedAt).HasColumnName("created_at");
         });
 
@@ -54,6 +62,16 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
                 .WithMany()
                 .HasForeignKey(session => session.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<Product>(entity =>
+        {
+            entity.ToTable("Products");
+            entity.HasKey(product => product.Id);
+            entity.Property(product => product.Name).HasMaxLength(120).IsRequired();
+            entity.Property(product => product.Description).HasMaxLength(2000);
+            entity.Property(product => product.ImageUrl).HasMaxLength(500);
+            entity.HasIndex(product => new { product.TenantId, product.CreatedAt });
         });
 
         builder.Entity<TenantAddress>(entity =>

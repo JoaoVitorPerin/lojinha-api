@@ -49,6 +49,7 @@ builder.Services.AddSingleton(new JwtOptions
     SigningKey = signingKey
 });
 builder.Services.AddScoped<TenantAuthService>();
+builder.Services.AddScoped<TenantAdminAccess>();
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -66,7 +67,10 @@ builder.Services
             ClockSkew = TimeSpan.FromSeconds(30)
         };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+    options.AddPolicy(TenantAuthService.AdminPolicy, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireClaim("scope", TenantAuthService.AdminScope)));
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AngularDevelopment", policy =>

@@ -14,6 +14,8 @@ public sealed class TenantUser : IdentityUser<Guid>
 
     public string? ReferralCode { get; set; }
 
+    public bool IsAdmin { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 }
 
@@ -24,6 +26,18 @@ public sealed class TenantRecord
     public string Slug { get; set; } = string.Empty;
 
     public string Name { get; set; } = string.Empty;
+
+    public string WhatsApp { get; set; } = string.Empty;
+
+    public string? LogoUrl { get; set; }
+
+    public string? FaviconUrl { get; set; }
+
+    public string PrimaryColor { get; set; } = string.Empty;
+
+    public string BackgroundColor { get; set; } = string.Empty;
+
+    public string TextColor { get; set; } = string.Empty;
 
     public DateTimeOffset CreatedAt { get; set; }
 }
@@ -44,7 +58,30 @@ public sealed class RefreshSession
 
     public DateTimeOffset? RevokedAt { get; set; }
 
+    public bool IsAdmin { get; set; }
+
     public TenantUser User { get; set; } = null!;
+}
+
+public sealed class Product
+{
+    public Guid Id { get; set; }
+
+    public Guid TenantId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    public string? Description { get; set; }
+
+    public int PriceCents { get; set; }
+
+    public int? DiscountPriceCents { get; set; }
+
+    public string? ImageUrl { get; set; }
+
+    public bool IsActive { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public sealed class TenantAddress

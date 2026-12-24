@@ -18,6 +18,9 @@ public sealed class TenantAuthService(
     SignInManager<TenantUser> signInManager,
     JwtOptions jwtOptions)
 {
+    public const string AdminPolicy = "TenantAdmin";
+    public const string AdminScope = "tenant_admin";
+
     private static readonly TimeSpan AccessTokenLifetime = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(30);
 
@@ -92,7 +95,8 @@ public sealed class TenantAuthService(
     public async Task<AuthSessionResponse> LoginAsync(
         TenantRecord tenant,
         LoginRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isAdmin = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var userName = CreateScopedUserName(tenant.Id, request.Email.Trim());
@@ -116,13 +120,20 @@ public sealed class TenantAuthService(
             throw new InvalidCredentialsException();
         }
 
-        return await CreateSessionAsync(user, tenant.Slug, cancellationToken);
+        // Mesma resposta de credencial inválida, para não revelar quem é administrador.
+        if (isAdmin && !user.IsAdmin)
+        {
+            throw new InvalidCredentialsException();
+        }
+
+        return await CreateSessionAsync(user, tenant.Slug, cancellationToken, isAdmin);
     }
 
     public async Task<AuthSessionResponse> RefreshAsync(
         TenantRecord tenant,
         string refreshToken,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isAdmin = false)
     {
         var tokenHash = HashRefreshToken(refreshToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -131,10 +142,13 @@ public sealed class TenantAuthService(
             .Include(refreshSession => refreshSession.User)
             .SingleOrDefaultAsync(
                 refreshSession => refreshSession.TokenHash == tokenHash
-                    && refreshSession.TenantId == tenant.Id,
+                    && refreshSession.TenantId == tenant.Id
+                    && refreshSession.IsAdmin == isAdmin,
                 cancellationToken);
 
-        if (session is null || session.User.TenantId != tenant.Id)
+        if (session is null
+            || session.User.TenantId != tenant.Id
+            || (isAdmin && !session.User.IsAdmin))
         {
             throw new InvalidRefreshTokenException();
         }
@@ -152,12 +166,17 @@ public sealed class TenantAuthService(
             throw new InvalidRefreshTokenException();
         }
 
-        var response = await CreateSessionAsync(session.User, tenant.Slug, cancellationToken);
+        var response = await CreateSessionAsync(
+            session.User, tenant.Slug, cancellationToken, isAdmin);
         await transaction.CommitAsync(cancellationToken);
         return response;
     }
 
-    public async Task LogoutAsync(Guid userId, string tenantSlug, CancellationToken cancellationToken)
+    public async Task LogoutAsync(
+        Guid userId,
+        string tenantSlug,
+        CancellationToken cancellationToken,
+        bool isAdmin = false)
     {
         var tenant = await FindTenantAsync(tenantSlug, cancellationToken);
         if (tenant is null)
@@ -169,6 +188,7 @@ public sealed class TenantAuthService(
         await db.RefreshSessions
             .Where(session => session.UserId == userId
                 && session.TenantId == tenant.Id
+                && session.IsAdmin == isAdmin
                 && session.RevokedAt == null)
             .ExecuteUpdateAsync(
                 updates => updates.SetProperty(session => session.RevokedAt, now),
@@ -178,7 +198,8 @@ public sealed class TenantAuthService(
     private async Task<AuthSessionResponse> CreateSessionAsync(
         TenantUser user,
         string tenantSlug,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isAdmin = false)
     {
         var now = DateTimeOffset.UtcNow;
         var expiresAt = now.Add(RefreshTokenLifetime);
@@ -190,12 +211,13 @@ public sealed class TenantAuthService(
             UserId = user.Id,
             TenantId = user.TenantId,
             CreatedAt = now,
-            ExpiresAt = expiresAt
+            ExpiresAt = expiresAt,
+            IsAdmin = isAdmin
         });
         await db.SaveChangesAsync(cancellationToken);
 
         return new AuthSessionResponse(
-            CreateAccessToken(user, tenantSlug, now),
+            CreateAccessToken(user, tenantSlug, now, isAdmin),
             refreshToken,
             (int)AccessTokenLifetime.TotalSeconds,
             "Bearer",
@@ -209,9 +231,13 @@ public sealed class TenantAuthService(
                 user.ReferralCode));
     }
 
-    private string CreateAccessToken(TenantUser user, string tenantSlug, DateTimeOffset now)
+    private string CreateAccessToken(
+        TenantUser user,
+        string tenantSlug,
+        DateTimeOffset now,
+        bool isAdmin)
     {
-        var claims = new[]
+        var claims = new List<Claim>
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, user.Email ?? string.Empty),
@@ -220,6 +246,10 @@ public sealed class TenantAuthService(
             new Claim("tenant_slug", tenantSlug),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
+        if (isAdmin)
+        {
+            claims.Add(new Claim("scope", AdminScope));
+        }
 
         var token = new JwtSecurityToken(
             issuer: jwtOptions.Issuer,
