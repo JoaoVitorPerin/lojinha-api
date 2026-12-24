@@ -63,11 +63,28 @@ public sealed class RefreshSession
     public TenantUser User { get; set; } = null!;
 }
 
+public sealed class Category
+{
+    public Guid Id { get; set; }
+
+    public Guid TenantId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    public string Slug { get; set; } = string.Empty;
+
+    public short? MenuPosition { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 public sealed class Product
 {
     public Guid Id { get; set; }
 
     public Guid TenantId { get; set; }
+
+    public Guid? CategoryId { get; set; }
 
     public string Name { get; set; } = string.Empty;
 

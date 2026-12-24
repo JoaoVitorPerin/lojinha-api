@@ -15,6 +15,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<Product> Products => Set<Product>();
 
+    public DbSet<Category> Categories => Set<Category>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -64,6 +66,21 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        builder.Entity<Category>(entity =>
+        {
+            entity.ToTable("Categories");
+            entity.HasKey(category => category.Id);
+            entity.Property(category => category.Name).HasMaxLength(40).IsRequired();
+            entity.Property(category => category.Slug).HasMaxLength(40).IsRequired();
+            entity.HasIndex(category => new { category.TenantId, category.Slug })
+                .IsUnique()
+                .HasDatabaseName("ux_categories_tenant_slug");
+            entity.HasIndex(category => new { category.TenantId, category.MenuPosition })
+                .IsUnique()
+                .HasFilter("\"MenuPosition\" is not null")
+                .HasDatabaseName("ux_categories_tenant_menu_position");
+        });
+
         builder.Entity<Product>(entity =>
         {
             entity.ToTable("Products");
@@ -72,6 +89,10 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             entity.Property(product => product.Description).HasMaxLength(2000);
             entity.Property(product => product.ImageUrl).HasMaxLength(500);
             entity.HasIndex(product => new { product.TenantId, product.CreatedAt });
+            entity.HasOne<Category>()
+                .WithMany()
+                .HasForeignKey(product => product.CategoryId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         builder.Entity<TenantAddress>(entity =>

@@ -57,6 +57,11 @@ public sealed class ProductsController(
             return Forbid();
         }
 
+        if (!await CategoryBelongsToTenantAsync(request.CategoriaId, tenant.Id, cancellationToken))
+        {
+            return InvalidCategory();
+        }
+
         var product = new Product
         {
             Id = Guid.NewGuid(),
@@ -98,6 +103,11 @@ public sealed class ProductsController(
                 title: "Produto não encontrado nesta loja.");
         }
 
+        if (!await CategoryBelongsToTenantAsync(request.CategoriaId, tenant.Id, cancellationToken))
+        {
+            return InvalidCategory();
+        }
+
         Apply(request, product);
         await db.SaveChangesAsync(cancellationToken);
         return Ok(ProductResponse.From(product));
@@ -117,6 +127,24 @@ public sealed class ProductsController(
         return products.Select(ProductResponse.From).ToList();
     }
 
+    private async Task<bool> CategoryBelongsToTenantAsync(
+        Guid? categoryId,
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        return categoryId is null
+            || await db.Categories.AnyAsync(
+                category => category.Id == categoryId && category.TenantId == tenantId,
+                cancellationToken);
+    }
+
+    private ObjectResult InvalidCategory()
+    {
+        return Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "A categoria escolhida não existe nesta loja.");
+    }
+
     private static void Apply(SaveProductRequest request, Product product)
     {
         product.Name = request.Nome.Trim();
@@ -125,6 +153,7 @@ public sealed class ProductsController(
         product.DiscountPriceCents = request.PrecoDescontoCentavos;
         product.ImageUrl = NormalizeOptional(request.ImagemUrl);
         product.IsActive = request.Ativo!.Value;
+        product.CategoryId = request.CategoriaId;
     }
 
     private static string? NormalizeOptional(string? value)
@@ -155,6 +184,8 @@ public sealed class SaveProductRequest : IValidatableObject
     [Required(ErrorMessage = "Informe se o produto está ativo.")]
     public bool? Ativo { get; init; }
 
+    public Guid? CategoriaId { get; init; }
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (PrecoDescontoCentavos is { } discount && (discount < 1 || discount >= PrecoCentavos))
@@ -181,7 +212,8 @@ public sealed record ProductResponse(
     int PrecoCentavos,
     int? PrecoDescontoCentavos,
     string? ImagemUrl,
-    bool Ativo)
+    bool Ativo,
+    string? CategoriaId)
 {
     public static ProductResponse From(Product product)
     {
@@ -193,6 +225,7 @@ public sealed record ProductResponse(
             product.PriceCents,
             product.DiscountPriceCents,
             product.ImageUrl,
-            product.IsActive);
+            product.IsActive,
+            product.CategoryId?.ToString());
     }
 }
