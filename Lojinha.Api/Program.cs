@@ -24,6 +24,10 @@ if (signingKeyBytes.Length < 32)
     throw new InvalidOperationException("Auth:Jwt:SigningKey must contain at least 32 UTF-8 bytes.");
 }
 
+// Falha ao iniciar, e não no primeiro envio de imagem, se o Storage não estiver configurado.
+ProductImageStorage.Required(builder.Configuration, "Supabase:Url");
+ProductImageStorage.Required(builder.Configuration, "Supabase:SecretKey");
+
 builder.Services.AddControllers();
 builder.Services.AddDbContext<AuthDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services
@@ -50,6 +54,10 @@ builder.Services.AddSingleton(new JwtOptions
 });
 builder.Services.AddScoped<TenantAuthService>();
 builder.Services.AddScoped<TenantAdminAccess>();
+builder.Services.AddHttpClient<ProductImageStorage>();
+builder.Services.AddScoped<ProductImageService>();
+builder.Services.AddSingleton<ProductImageCleaner>();
+builder.Services.AddHostedService(services => services.GetRequiredService<ProductImageCleaner>());
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -99,6 +107,12 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+
+if (args.Contains(ProductImageImporter.Command))
+{
+    await ProductImageImporter.RunAsync(app.Services);
+    return;
+}
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

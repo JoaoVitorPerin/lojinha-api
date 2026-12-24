@@ -15,6 +15,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<Product> Products => Set<Product>();
 
+    public DbSet<ProductImage> ProductImages => Set<ProductImage>();
+
     public DbSet<Category> Categories => Set<Category>();
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -92,6 +94,19 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             entity.HasOne<Category>()
                 .WithMany()
                 .HasForeignKey(product => product.CategoryId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        builder.Entity<ProductImage>(entity =>
+        {
+            entity.ToTable("ProductImages");
+            entity.HasKey(image => image.Id);
+            // O Id é definido pela aplicação, pois também dá nome ao arquivo.
+            entity.Property(image => image.Id).ValueGeneratedNever();
+            entity.HasIndex(image => new { image.ProductId, image.Position });
+            entity.HasOne<Product>()
+                .WithMany(product => product.Images)
+                .HasForeignKey(image => image.ProductId)
                 .OnDelete(DeleteBehavior.SetNull);
         });
 

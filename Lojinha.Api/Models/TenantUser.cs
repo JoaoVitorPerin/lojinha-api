@@ -94,11 +94,33 @@ public sealed class Product
 
     public int? DiscountPriceCents { get; set; }
 
+    /// <summary>Endereço externo anterior ao Storage; usado só enquanto não houver imagens enviadas.</summary>
     public string? ImageUrl { get; set; }
+
+    public List<ProductImage> Images { get; set; } = [];
 
     public bool IsActive { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class ProductImage
+{
+    public Guid Id { get; set; }
+
+    public Guid TenantId { get; set; }
+
+    public Guid? ProductId { get; set; }
+
+    public short Position { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public DateTimeOffset? DiscardedAt { get; set; }
+
+    public string FullPath => $"{TenantId}/{Id}.webp";
+
+    public string ThumbnailPath => $"{TenantId}/{Id}-mini.webp";
 }
 
 public sealed class TenantAddress

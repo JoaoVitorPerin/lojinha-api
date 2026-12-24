@@ -12,8 +12,15 @@ namespace Lojinha.Api.Controllers;
 [Route("api/tenants/{tenantSlug}")]
 public sealed class ProductsController(
     AuthDbContext db,
-    TenantAdminAccess adminAccess) : ControllerBase
+    TenantAdminAccess adminAccess,
+    ProductImageService images,
+    ProductImageStorage storage,
+    ProductImageCleaner cleaner,
+    ILogger<ProductsController> logger) : ControllerBase
 {
+    // Folga para os cabeçalhos do multipart.
+    private const int MaxUploadBytes = ProductImageService.MaxFileBytes + 64 * 1024;
+
     [HttpGet("products")]
     [ProducesResponseType<IReadOnlyList<ProductResponse>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -68,11 +75,59 @@ public sealed class ProductsController(
             TenantId = tenant.Id,
             CreatedAt = DateTimeOffset.UtcNow
         };
-        Apply(request, product);
         db.Products.Add(product);
-        await db.SaveChangesAsync(cancellationToken);
+        return await SaveAsync(request, product, StatusCodes.Status201Created, cancellationToken);
+    }
 
-        return StatusCode(StatusCodes.Status201Created, ProductResponse.From(product));
+    /// <summary>
+    /// Recebe uma imagem ainda sem produto. Ela só é mantida se o seu ID for enviado ao salvar
+    /// um produto; caso contrário, é apagada depois de uma hora.
+    /// </summary>
+    [HttpPost("admin/products/images")]
+    [Authorize(Policy = TenantAuthService.AdminPolicy)]
+    [RequestSizeLimit(MaxUploadBytes)]
+    [ProducesResponseType<ProductImageResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> UploadImage(
+        string tenantSlug,
+        IFormFile arquivo,
+        CancellationToken cancellationToken)
+    {
+        var tenant = await adminAccess.FindTenantAsync(User, tenantSlug, cancellationToken);
+        if (tenant is null)
+        {
+            return Forbid();
+        }
+
+        if (arquivo.Length is 0 or > ProductImageService.MaxFileBytes)
+        {
+            return Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "A imagem deve ter até 10 MB.");
+        }
+
+        using var content = new MemoryStream((int)arquivo.Length);
+        await arquivo.CopyToAsync(content, cancellationToken);
+        try
+        {
+            var image = await images.StoreAsync(tenant.Id, content.ToArray(), cancellationToken);
+            return image is null
+                ? Problem(
+                    statusCode: StatusCodes.Status400BadRequest,
+                    title: "Envie uma imagem JPG, PNG ou WebP válida, com até 50 megapixels.")
+                : StatusCode(
+                    StatusCodes.Status201Created,
+                    ProductImageResponse.From(image, storage));
+        }
+        catch (HttpRequestException exception)
+        {
+            logger.LogError(exception, "Falha ao enviar imagem de produto ao Storage.");
+            return Problem(
+                statusCode: StatusCodes.Status502BadGateway,
+                title: "Não foi possível guardar a imagem. Tente novamente em instantes.");
+        }
     }
 
     [HttpPut("admin/products/{productId:guid}")]
@@ -108,9 +163,65 @@ public sealed class ProductsController(
             return InvalidCategory();
         }
 
+        return await SaveAsync(request, product, StatusCodes.Status200OK, cancellationToken);
+    }
+
+    /// <summary>Grava o produto e troca suas imagens pelas recebidas, na mesma transação.</summary>
+    private async Task<IActionResult> SaveAsync(
+        SaveProductRequest request,
+        Product product,
+        int successStatus,
+        CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         Apply(request, product);
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(ProductResponse.From(product));
+
+        var discarded = 0;
+        if (request.ImagemIds is { } imageIds)
+        {
+            discarded = await db.ProductImages
+                .Where(image => image.ProductId == product.Id && !imageIds.Contains(image.Id))
+                .ExecuteUpdateAsync(
+                    updates => updates
+                        .SetProperty(image => image.ProductId, (Guid?)null)
+                        .SetProperty(image => image.DiscardedAt, DateTimeOffset.UtcNow),
+                    cancellationToken);
+
+            for (var index = 0; index < imageIds.Count; index++)
+            {
+                var imageId = imageIds[index];
+                var position = (short)index;
+                var updated = await db.ProductImages
+                    .Where(image => image.Id == imageId
+                        && image.TenantId == product.TenantId
+                        && image.DiscardedAt == null
+                        && (image.ProductId == null || image.ProductId == product.Id))
+                    .ExecuteUpdateAsync(
+                        updates => updates
+                            .SetProperty(image => image.ProductId, product.Id)
+                            .SetProperty(image => image.Position, position),
+                        cancellationToken);
+                if (updated != 1)
+                {
+                    return Problem(
+                        statusCode: StatusCodes.Status400BadRequest,
+                        title: "Uma das imagens não está mais disponível. Remova-a e envie novamente.");
+                }
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        if (discarded > 0)
+        {
+            cleaner.Wake();
+        }
+
+        var saved = await db.Products
+            .AsNoTracking()
+            .Include(candidate => candidate.Images)
+            .SingleAsync(candidate => candidate.Id == product.Id, cancellationToken);
+        return StatusCode(successStatus, ProductResponse.From(saved, storage));
     }
 
     private async Task<IReadOnlyList<ProductResponse>> ListAsync(
@@ -120,11 +231,12 @@ public sealed class ProductsController(
     {
         var products = await db.Products
             .AsNoTracking()
+            .Include(product => product.Images)
             .Where(product => product.TenantId == tenantId && (!onlyActive || product.IsActive))
             .OrderByDescending(product => product.CreatedAt)
             .ThenBy(product => product.Id)
             .ToListAsync(cancellationToken);
-        return products.Select(ProductResponse.From).ToList();
+        return products.Select(product => ProductResponse.From(product, storage)).ToList();
     }
 
     private async Task<bool> CategoryBelongsToTenantAsync(
@@ -151,7 +263,11 @@ public sealed class ProductsController(
         product.Description = NormalizeOptional(request.Descricao);
         product.PriceCents = request.PrecoCentavos;
         product.DiscountPriceCents = request.PrecoDescontoCentavos;
-        product.ImageUrl = NormalizeOptional(request.ImagemUrl);
+        if (request.ImagemIds is { Count: > 0 })
+        {
+            product.ImageUrl = null;
+        }
+
         product.IsActive = request.Ativo!.Value;
         product.CategoryId = request.CategoriaId;
     }
@@ -165,6 +281,7 @@ public sealed class ProductsController(
 public sealed class SaveProductRequest : IValidatableObject
 {
     private const int MaxPriceCents = 99_999_999;
+    private const int MaxImages = 8;
 
     [Required(ErrorMessage = "Informe o nome do produto.")]
     [StringLength(120, ErrorMessage = "O nome do produto deve ter até 120 caracteres.")]
@@ -178,8 +295,8 @@ public sealed class SaveProductRequest : IValidatableObject
 
     public int? PrecoDescontoCentavos { get; init; }
 
-    [StringLength(500, ErrorMessage = "O endereço da imagem deve ter até 500 caracteres.")]
-    public string? ImagemUrl { get; init; }
+    /// <summary>Imagens na ordem de exibição; a primeira é a principal. Nulo mantém as atuais.</summary>
+    public IReadOnlyList<Guid>? ImagemIds { get; init; }
 
     [Required(ErrorMessage = "Informe se o produto está ativo.")]
     public bool? Ativo { get; init; }
@@ -195,15 +312,34 @@ public sealed class SaveProductRequest : IValidatableObject
                 [nameof(PrecoDescontoCentavos)]);
         }
 
-        if (!ImageUrlValidator.IsAllowed(ImagemUrl))
+        if (ImagemIds?.Count > MaxImages)
         {
             yield return new ValidationResult(
-                "A imagem deve usar um endereço https:// ou um caminho iniciado por /.",
-                [nameof(ImagemUrl)]);
+                $"O produto pode ter até {MaxImages} imagens.",
+                [nameof(ImagemIds)]);
+        }
+
+        if (ImagemIds is not null && ImagemIds.Distinct().Count() != ImagemIds.Count)
+        {
+            yield return new ValidationResult(
+                "A mesma imagem não pode aparecer duas vezes no produto.",
+                [nameof(ImagemIds)]);
         }
     }
 }
 
+public sealed record ProductImageResponse(string Id, string Url, string MiniaturaUrl)
+{
+    public static ProductImageResponse From(ProductImage image, ProductImageStorage storage)
+    {
+        return new ProductImageResponse(
+            image.Id.ToString(),
+            storage.PublicUrl(image.FullPath),
+            storage.PublicUrl(image.ThumbnailPath));
+    }
+}
+
+/// <param name="ImagemUrl">Versão pequena da imagem principal, para listas e carrinho.</param>
 public sealed record ProductResponse(
     string Id,
     string LojaId,
@@ -212,11 +348,16 @@ public sealed record ProductResponse(
     int PrecoCentavos,
     int? PrecoDescontoCentavos,
     string? ImagemUrl,
+    IReadOnlyList<ProductImageResponse> Imagens,
     bool Ativo,
     string? CategoriaId)
 {
-    public static ProductResponse From(Product product)
+    public static ProductResponse From(Product product, ProductImageStorage storage)
     {
+        var images = product.Images
+            .OrderBy(image => image.Position)
+            .Select(image => ProductImageResponse.From(image, storage))
+            .ToList();
         return new ProductResponse(
             product.Id.ToString(),
             product.TenantId.ToString(),
@@ -224,7 +365,8 @@ public sealed record ProductResponse(
             product.Description,
             product.PriceCents,
             product.DiscountPriceCents,
-            product.ImageUrl,
+            images.Count > 0 ? images[0].MiniaturaUrl : product.ImageUrl,
+            images,
             product.IsActive,
             product.CategoryId?.ToString());
     }
