@@ -8,7 +8,7 @@ namespace Lojinha.Api.Services;
 
 /// <summary>
 /// Cria e atualiza pedidos. Os bloqueios seguem sempre a mesma ordem — cliente ou pedido, produtos,
-/// tamanhos e contador — para que gravações simultâneas esperem umas pelas outras sem travar.
+/// cupom, tamanhos e contador — para que gravações simultâneas esperem umas pelas outras sem travar.
 /// </summary>
 public sealed class OrderService(AuthDbContext db, ProductImageStorage storage)
 {
@@ -112,9 +112,15 @@ public sealed class OrderService(AuthDbContext db, ProductImageStorage storage)
             });
         }
 
-        // O total enviado serve só para saber se o cliente viu os preços atuais.
         order.TotalCents = order.Items.Sum(item => (long)item.UnitPriceCents * item.Quantity);
-        if (order.TotalCents != request.TotalCentavos)
+        if (!string.IsNullOrWhiteSpace(request.Cupom)
+            && await ApplyCouponAsync(order, request.Cupom, cancellationToken) is { } couponError)
+        {
+            return couponError;
+        }
+
+        // O total enviado serve só para saber se o cliente viu os preços e o desconto atuais.
+        if (order.TotalCents - order.DiscountCents != request.TotalCentavos)
         {
             return Outdated;
         }
@@ -188,6 +194,11 @@ public sealed class OrderService(AuthDbContext db, ProductImageStorage storage)
             if (status == OrderStatus.Canceled)
             {
                 await ReturnStockAsync(order.Items, cancellationToken);
+                await db.Coupons
+                    .Where(coupon => coupon.Id == order.CouponId && coupon.Uses > 0)
+                    .ExecuteUpdateAsync(
+                        updates => updates.SetProperty(coupon => coupon.Uses, coupon => coupon.Uses - 1),
+                        cancellationToken);
             }
 
             await transaction.CommitAsync(cancellationToken);
@@ -277,7 +288,46 @@ public sealed class OrderService(AuthDbContext db, ProductImageStorage storage)
                 item.ProductId is { } productId ? products.GetValueOrDefault(productId)?.ImageUrl : null)).ToList(),
             JsonSerializer.Deserialize<OrderAddress>(order.Address, JsonSerializerOptions.Web)!,
             order.TotalCents,
+            order.DiscountCents,
+            order.TotalCents - order.DiscountCents,
+            order.CouponCode is null ? null : new OrderCouponResponse(order.CouponCode, order.CouponDescription),
             withCustomer ? new OrderCustomerResponse(order.CustomerName, order.CustomerPhone) : null)).ToList();
+    }
+
+    /// <summary>
+    /// Conta o uso antes de ler as regras: com a linha bloqueada, nem outro pedido passa do limite
+    /// nem o lojista muda o desconto no meio. Se o pedido falhar, a transação desfaz a contagem.
+    /// </summary>
+    private async Task<OrderResult?> ApplyCouponAsync(
+        Order order,
+        string typedCode,
+        CancellationToken cancellationToken)
+    {
+        var code = Coupon.NormalizeCode(typedCode);
+        var coupons = db.Coupons.Where(coupon => coupon.TenantId == order.TenantId && coupon.Code == code);
+        var used = await coupons.Where(Coupon.IsUsable()).ExecuteUpdateAsync(
+            updates => updates.SetProperty(coupon => coupon.Uses, coupon => coupon.Uses + 1),
+            cancellationToken);
+        if (used != 1)
+        {
+            return OrderResult.Fail(
+                StatusCodes.Status409Conflict,
+                "Este cupom não pode mais ser usado. Confira o total e finalize novamente.");
+        }
+
+        var coupon = await coupons.AsNoTracking().SingleAsync(cancellationToken);
+        if (order.TotalCents < coupon.MinimumCents)
+        {
+            return OrderResult.Fail(
+                StatusCodes.Status409Conflict,
+                "A compra não atinge o valor mínimo do cupom. Confira o total e finalize novamente.");
+        }
+
+        order.CouponId = coupon.Id;
+        order.CouponCode = coupon.Code;
+        order.CouponDescription = coupon.Description;
+        order.DiscountCents = coupon.DiscountFor(order.TotalCents);
+        return null;
     }
 
     private async Task ReturnStockAsync(

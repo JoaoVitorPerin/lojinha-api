@@ -23,7 +23,17 @@ public sealed class Order
 
     public string Address { get; set; } = string.Empty;
 
+    /// <summary>Soma dos produtos, sem o desconto do cupom.</summary>
     public long TotalCents { get; set; }
+
+    public long DiscountCents { get; set; }
+
+    public Guid? CouponId { get; set; }
+
+    /// <summary>Preenchido quando o pedido usou um cupom, mesmo que ele não dê desconto.</summary>
+    public string? CouponCode { get; set; }
+
+    public string? CouponDescription { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
 

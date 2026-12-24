@@ -14,7 +14,10 @@ public sealed class CreateOrderRequest : IValidatableObject
     [Required(ErrorMessage = "Selecione o endereço de entrega.")]
     public Guid? EnderecoId { get; init; }
 
-    /// <summary>Total exibido ao cliente, só para comparação; quem calcula o valor é a API.</summary>
+    [StringLength(30, ErrorMessage = "Cupom inválido.")]
+    public string? Cupom { get; init; }
+
+    /// <summary>Total exibido ao cliente, já com o desconto, só para comparação; quem calcula o valor é a API.</summary>
     [Required(ErrorMessage = "Informe o total exibido.")]
     public long? TotalCentavos { get; init; }
 
@@ -81,6 +84,8 @@ public sealed record OrderPageResponse(IReadOnlyList<OrderResponse> Itens, bool 
 /// <param name="Aguardando">Quantos pedidos ainda esperam uma ação da loja.</param>
 public sealed record OrderSummaryResponse(int UltimoNumero, int Aguardando);
 
+/// <param name="TotalCentavos">O que o cliente paga pelos produtos, já com o desconto.</param>
+/// <param name="Cupom">Nulo quando nenhum foi usado.</param>
 /// <param name="Cliente">Só no painel da loja.</param>
 public sealed record OrderResponse(
     Guid Id,
@@ -90,6 +95,9 @@ public sealed record OrderResponse(
     IReadOnlyList<OrderItemResponse> Itens,
     OrderAddress Endereco,
     long TotalProdutosCentavos,
+    long DescontoCentavos,
+    long TotalCentavos,
+    OrderCouponResponse? Cupom,
     OrderCustomerResponse? Cliente);
 
 public sealed record OrderItemResponse(
@@ -99,6 +107,8 @@ public sealed record OrderItemResponse(
     int PrecoCentavos,
     int Quantidade,
     string? ImagemUrl);
+
+public sealed record OrderCouponResponse(string Codigo, string? Descricao);
 
 public sealed record OrderCustomerResponse(string Nome, string Telefone);
 

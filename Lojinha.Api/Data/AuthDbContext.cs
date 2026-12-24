@@ -23,6 +23,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<Order> Orders => Set<Order>();
 
+    public DbSet<Coupon> Coupons => Set<Coupon>();
+
     public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
 
     public DbSet<TenantHome> TenantHomes => Set<TenantHome>();
@@ -136,6 +138,12 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             entity.Property(order => order.CustomerName).HasMaxLength(100).IsRequired();
             entity.Property(order => order.CustomerPhone).HasMaxLength(30).IsRequired();
             entity.Property(order => order.Address).HasColumnType("jsonb").IsRequired();
+            entity.Property(order => order.CouponCode).HasMaxLength(30);
+            entity.Property(order => order.CouponDescription).HasMaxLength(150);
+            entity.HasOne<Coupon>()
+                .WithMany()
+                .HasForeignKey(order => order.CouponId)
+                .OnDelete(DeleteBehavior.SetNull);
             entity.HasIndex(order => new { order.TenantId, order.Number }).IsUnique();
             entity.HasIndex(order => new { order.UserId, order.Number });
             entity.HasIndex(order => new { order.UserId, order.RequestKey }).IsUnique();
@@ -156,6 +164,18 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
                 .WithMany()
                 .HasForeignKey(item => item.ProductId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        builder.Entity<Coupon>(entity =>
+        {
+            entity.ToTable("Coupons");
+            entity.HasKey(coupon => coupon.Id);
+            entity.Property(coupon => coupon.Id).ValueGeneratedNever();
+            entity.Property(coupon => coupon.Code).HasMaxLength(30).IsRequired();
+            entity.Property(coupon => coupon.Description).HasMaxLength(150);
+            entity.HasIndex(coupon => new { coupon.TenantId, coupon.Code })
+                .IsUnique()
+                .HasDatabaseName("UX_Coupons_TenantId_Code");
         });
 
         builder.Entity<ProductReview>(entity =>
