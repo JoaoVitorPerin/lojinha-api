@@ -485,3 +485,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Documentação local do admin master
+/ADMIN_MASTER.md

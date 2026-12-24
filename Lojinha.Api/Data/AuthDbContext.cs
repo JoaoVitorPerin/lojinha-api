@@ -9,6 +9,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 {
     public DbSet<TenantRecord> Tenants => Set<TenantRecord>();
 
+    public DbSet<PlatformAdmin> PlatformAdmins => Set<PlatformAdmin>();
+
     public DbSet<RefreshSession> RefreshSessions => Set<RefreshSession>();
 
     public DbSet<TenantAddress> TenantAddresses => Set<TenantAddress>();
@@ -39,6 +41,15 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
             entity.Property(tenant => tenant.BackgroundColor).HasColumnName("background_color");
             entity.Property(tenant => tenant.TextColor).HasColumnName("text_color");
             entity.Property(tenant => tenant.CreatedAt).HasColumnName("created_at");
+            entity.Property(tenant => tenant.SuspendedAt).HasColumnName("suspended_at");
+        });
+
+        builder.Entity<PlatformAdmin>(entity =>
+        {
+            entity.ToTable("PlatformAdmins");
+            entity.HasKey(admin => admin.Id);
+            entity.Property(admin => admin.Email).HasMaxLength(254).IsRequired();
+            entity.HasIndex(admin => admin.Email).IsUnique();
         });
 
         builder.Entity<TenantUser>(entity =>

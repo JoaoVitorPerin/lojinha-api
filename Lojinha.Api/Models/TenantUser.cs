@@ -40,6 +40,27 @@ public sealed class TenantRecord
     public string TextColor { get; set; } = string.Empty;
 
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>Preenchido pela conta master ao suspender a loja; nulo enquanto ela está ativa.</summary>
+    public DateTimeOffset? SuspendedAt { get; set; }
+}
+
+/// <summary>Conta que administra a plataforma. Não pertence a nenhuma loja.</summary>
+public sealed class PlatformAdmin
+{
+    public Guid Id { get; set; }
+
+    public string Email { get; set; } = string.Empty;
+
+    public string PasswordHash { get; set; } = string.Empty;
+
+    public Guid SecurityStamp { get; set; }
+
+    public int AccessFailedCount { get; set; }
+
+    public DateTimeOffset? LockoutEnd { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
 }
 
 public sealed class RefreshSession

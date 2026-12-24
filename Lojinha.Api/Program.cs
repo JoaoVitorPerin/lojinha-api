@@ -4,6 +4,7 @@ using Lojinha.Api.Data;
 using Lojinha.Api.Models;
 using Lojinha.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -54,6 +55,9 @@ builder.Services.AddSingleton(new JwtOptions
 });
 builder.Services.AddScoped<TenantAuthService>();
 builder.Services.AddScoped<TenantAdminAccess>();
+builder.Services.AddSingleton<TenantSuspension>();
+builder.Services.AddScoped<PlatformAdminAuth>();
+builder.Services.AddScoped<IAuthorizationHandler, PlatformAdminHandler>();
 builder.Services.AddHttpClient<ProductImageStorage>();
 builder.Services.AddScoped<ProductImageService>();
 builder.Services.AddSingleton<ProductImageCleaner>();
@@ -76,9 +80,14 @@ builder.Services
         };
     });
 builder.Services.AddAuthorization(options =>
+{
     options.AddPolicy(TenantAuthService.AdminPolicy, policy => policy
         .RequireAuthenticatedUser()
-        .RequireClaim("scope", TenantAuthService.AdminScope)));
+        .RequireClaim("scope", TenantAuthService.AdminScope));
+    options.AddPolicy(PlatformAdminAuth.Policy, policy => policy
+        .RequireAuthenticatedUser()
+        .AddRequirements(new PlatformAdminRequirement()));
+});
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AngularDevelopment", policy =>
@@ -114,6 +123,12 @@ if (args.Contains(ProductImageImporter.Command))
     return;
 }
 
+if (args.Contains(PlatformAdminCommand.Command))
+{
+    Environment.ExitCode = await PlatformAdminCommand.RunAsync(app.Services, args);
+    return;
+}
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
@@ -124,6 +139,7 @@ app.UseHttpsRedirection();
 
 app.UseRouting();
 app.UseCors("AngularDevelopment");
+app.UseMiddleware<TenantSuspensionMiddleware>();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
