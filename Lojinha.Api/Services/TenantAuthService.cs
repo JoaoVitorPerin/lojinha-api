@@ -21,6 +21,10 @@ public sealed class TenantAuthService(
     public const string AdminPolicy = "TenantAdmin";
     public const string AdminScope = "tenant_admin";
 
+    // Sem caracteres fáceis de confundir ao copiar à mão, como 0/O e 1/l.
+    private const string PasswordAlphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private const int GeneratedPasswordLength = 16;
+
     private static readonly TimeSpan AccessTokenLifetime = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(30);
 
@@ -90,6 +94,58 @@ public sealed class TenantAuthService(
         {
             throw new AccountAlreadyExistsException();
         }
+    }
+
+    /// <summary>
+    /// Dá acesso ao painel da loja com uma senha gerada, que só existe em claro nesta resposta.
+    /// Se o e-mail já tiver conta na loja, ela vira administradora, troca de senha e tem as
+    /// sessões encerradas. Só a conta master chama este método.
+    /// </summary>
+    public async Task<GrantedAdminAccess> GrantAdminAsync(
+        TenantRecord tenant,
+        string name,
+        string email,
+        CancellationToken cancellationToken)
+    {
+        email = email.Trim();
+        var password = RandomNumberGenerator.GetString(PasswordAlphabet, GeneratedPasswordLength);
+        var userName = CreateScopedUserName(tenant.Id, email);
+        var user = await userManager.FindByNameAsync(userName);
+        var isNew = user is null;
+        IdentityResult result;
+        if (user is null)
+        {
+            user = new TenantUser
+            {
+                Id = Guid.NewGuid(),
+                TenantId = tenant.Id,
+                UserName = userName,
+                Email = email,
+                PhoneNumber = tenant.WhatsApp,
+                FullName = name.Trim(),
+                IsAdmin = true,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            result = await userManager.CreateAsync(user, password);
+        }
+        else
+        {
+            user.IsAdmin = true;
+            user.PasswordHash = userManager.PasswordHasher.HashPassword(user, password);
+            user.AccessFailedCount = 0;
+            user.LockoutEnd = null;
+            result = await userManager.UpdateSecurityStampAsync(user);
+            await db.RefreshSessions
+                .Where(session => session.UserId == user.Id && session.RevokedAt == null)
+                .ExecuteUpdateAsync(
+                    updates => updates.SetProperty(
+                        session => session.RevokedAt, DateTimeOffset.UtcNow),
+                    cancellationToken);
+        }
+
+        return result.Succeeded
+            ? new GrantedAdminAccess(user.Email!, password, isNew)
+            : throw new InvalidAccountException(result.Errors.Select(error => error.Description));
     }
 
     public async Task<AuthSessionResponse> LoginAsync(
@@ -284,6 +340,9 @@ public sealed class TenantAuthService(
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     }
 }
+
+/// <param name="ContaNova">Falso quando o e-mail já tinha conta na loja.</param>
+public sealed record GrantedAdminAccess(string Email, string Senha, bool ContaNova);
 
 public sealed class JwtOptions
 {

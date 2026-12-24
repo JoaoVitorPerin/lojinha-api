@@ -54,25 +54,15 @@ public sealed class StoreController(
             return Forbid();
         }
 
-        tenant.Name = request.Nome.Trim();
-        tenant.WhatsApp = Regex.Replace(request.Whatsapp, "[^0-9]", string.Empty);
-        tenant.LogoUrl = NormalizeOptional(request.LogoUrl);
-        tenant.FaviconUrl = NormalizeOptional(request.FaviconUrl);
-        tenant.PrimaryColor = request.Tema.Primaria;
-        tenant.BackgroundColor = request.Tema.Fundo;
-        tenant.TextColor = request.Tema.Texto;
+        request.ApplyTo(tenant);
         await db.SaveChangesAsync(cancellationToken);
 
         return Ok(StoreResponse.From(tenant));
     }
-
-    private static string? NormalizeOptional(string? value)
-    {
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    }
 }
 
-public sealed class UpdateStoreRequest : IValidatableObject
+/// <summary>Dados editáveis pelo lojista e pela conta master, com as mesmas regras.</summary>
+public class UpdateStoreRequest : IValidatableObject
 {
     [Required(ErrorMessage = "Informe o nome da loja.")]
     [StringLength(100, ErrorMessage = "O nome da loja deve ter até 100 caracteres.")]
@@ -91,7 +81,23 @@ public sealed class UpdateStoreRequest : IValidatableObject
     [Required(ErrorMessage = "Informe as cores da loja.")]
     public StoreThemeRequest Tema { get; init; } = new();
 
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    public void ApplyTo(TenantRecord tenant)
+    {
+        tenant.Name = Nome.Trim();
+        tenant.WhatsApp = Regex.Replace(Whatsapp, "[^0-9]", string.Empty);
+        tenant.LogoUrl = NormalizeOptional(LogoUrl);
+        tenant.FaviconUrl = NormalizeOptional(FaviconUrl);
+        tenant.PrimaryColor = Tema.Primaria;
+        tenant.BackgroundColor = Tema.Fundo;
+        tenant.TextColor = Tema.Texto;
+    }
+
+    private static string? NormalizeOptional(string? value)
+    {
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    public virtual IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (!Regex.IsMatch(Regex.Replace(Whatsapp, "[^0-9]", string.Empty), @"^55[0-9]{10,11}\z"))
         {
