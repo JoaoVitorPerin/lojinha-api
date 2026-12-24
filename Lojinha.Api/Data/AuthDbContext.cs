@@ -21,6 +21,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<ProductSize> ProductSizes => Set<ProductSize>();
 
+    public DbSet<Order> Orders => Set<Order>();
+
     public DbSet<TenantHome> TenantHomes => Set<TenantHome>();
 
     public DbSet<Category> Categories => Set<Category>();
@@ -121,6 +123,37 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
                 .WithMany(product => product.Sizes)
                 .HasForeignKey(size => size.ProductId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<Order>(entity =>
+        {
+            entity.ToTable("Orders");
+            entity.HasKey(order => order.Id);
+            entity.Property(order => order.Id).ValueGeneratedNever();
+            entity.Property(order => order.Status).HasMaxLength(20).IsRequired();
+            entity.Property(order => order.CustomerName).HasMaxLength(100).IsRequired();
+            entity.Property(order => order.CustomerPhone).HasMaxLength(30).IsRequired();
+            entity.Property(order => order.Address).HasColumnType("jsonb").IsRequired();
+            entity.HasIndex(order => new { order.TenantId, order.Number }).IsUnique();
+            entity.HasIndex(order => new { order.UserId, order.Number });
+            entity.HasIndex(order => new { order.UserId, order.RequestKey }).IsUnique();
+            entity.HasMany(order => order.Items)
+                .WithOne()
+                .HasForeignKey(item => item.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<OrderItem>(entity =>
+        {
+            entity.ToTable("OrderItems");
+            entity.HasKey(item => new { item.OrderId, item.Position });
+            entity.Property(item => item.Position).ValueGeneratedNever();
+            entity.Property(item => item.ProductName).HasMaxLength(120).IsRequired();
+            entity.Property(item => item.SizeName).HasMaxLength(20);
+            entity.HasOne<Product>()
+                .WithMany()
+                .HasForeignKey(item => item.ProductId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         builder.Entity<TenantHome>(entity =>

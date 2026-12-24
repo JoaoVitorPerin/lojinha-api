@@ -125,6 +125,9 @@ public sealed class Product
 
     public List<ProductSize> Sizes { get; set; } = [];
 
+    /// <summary>Quantidade disponível; nula no vestuário e nos produtos sem controle de estoque.</summary>
+    public int? Stock { get; set; }
+
     public bool IsActive { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }

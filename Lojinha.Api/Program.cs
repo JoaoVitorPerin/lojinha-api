@@ -61,6 +61,7 @@ builder.Services.AddScoped<IAuthorizationHandler, PlatformAdminHandler>();
 builder.Services.AddHttpClient<ProductImageStorage>();
 builder.Services.AddScoped<ProductImageService>();
 builder.Services.AddScoped<StoreEditor>();
+builder.Services.AddScoped<OrderService>();
 builder.Services.AddSingleton<ProductImageCleaner>();
 builder.Services.AddHostedService(services => services.GetRequiredService<ProductImageCleaner>());
 builder.Services

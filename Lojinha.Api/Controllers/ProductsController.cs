@@ -32,13 +32,13 @@ public sealed class ProductsController(
     }
 
     /// <summary>
-    /// Tamanhos atuais dos produtos de vestuário informados, para conferir o carrinho.
-    /// Produtos inativos, de outra loja ou que não são vestuário ficam fora da resposta.
+    /// Preço e tamanhos atuais dos produtos informados, para conferir o carrinho.
+    /// Produtos inativos ou de outra loja ficam fora da resposta.
     /// </summary>
-    [HttpGet("products/sizes")]
-    [ProducesResponseType<IReadOnlyList<ProductSizesResponse>>(StatusCodes.Status200OK)]
+    [HttpGet("products/cart")]
+    [ProducesResponseType<IReadOnlyList<CartProductResponse>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
-    public async Task<IActionResult> ListSizes(
+    public async Task<IActionResult> ListForCart(
         string tenantSlug,
         [FromQuery, MaxLength(100, ErrorMessage = "Consulte até 100 produtos por vez.")] Guid[] ids,
         CancellationToken cancellationToken)
@@ -47,17 +47,22 @@ public sealed class ProductsController(
             .AsNoTracking()
             .Where(product => ids.Contains(product.Id)
                 && product.IsActive
-                && product.IsClothing
                 && db.Tenants.Any(tenant => tenant.Id == product.TenantId && tenant.Slug == tenantSlug))
             .Select(product => new
             {
                 product.Id,
+                product.IsClothing,
+                product.Stock,
+                PriceCents = product.DiscountPriceCents ?? product.PriceCents,
                 Sizes = product.Sizes.OrderBy(size => size.Position).ToList()
             })
             .ToListAsync(cancellationToken);
         return Ok(products
-            .Select(product => new ProductSizesResponse(
+            .Select(product => new CartProductResponse(
                 product.Id.ToString(),
+                product.PriceCents,
+                product.IsClothing,
+                product.Stock,
                 product.Sizes.Select(ProductSizeResponse.From).ToList()))
             .ToList());
     }
@@ -188,6 +193,10 @@ public sealed class ProductsController(
 
         if (request.IsVestuario is { } isClothing)
         {
+            var currentStock = await db.ProductSizes
+                .AsNoTracking()
+                .Where(size => size.ProductId == product.Id)
+                .ToDictionaryAsync(size => size.Name, size => (int?)size.Stock, cancellationToken);
             await db.ProductSizes
                 .Where(size => size.ProductId == product.Id)
                 .ExecuteDeleteAsync(cancellationToken);
@@ -198,9 +207,28 @@ public sealed class ProductsController(
                     ProductId = product.Id,
                     Name = size.Nome.Trim(),
                     Position = (short)index,
-                    Stock = size.Quantidade!.Value
+                    Stock = StockAfterEdit(
+                        size.Quantidade!.Value,
+                        size.QuantidadeAnterior,
+                        currentStock.GetValueOrDefault(size.Nome.Trim()))
                 }));
                 await db.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                // Lido só agora, com a linha já bloqueada, para enxergar as vendas mais recentes.
+                var current = await db.Products
+                    .Where(candidate => candidate.Id == product.Id)
+                    .Select(candidate => candidate.Stock)
+                    .SingleAsync(cancellationToken);
+                int? stock = request.Estoque is { } quantity
+                    ? StockAfterEdit(quantity, request.EstoqueAnterior, current)
+                    : null;
+                await db.Products
+                    .Where(candidate => candidate.Id == product.Id)
+                    .ExecuteUpdateAsync(
+                        updates => updates.SetProperty(candidate => candidate.Stock, stock),
+                        cancellationToken);
             }
         }
 
@@ -255,6 +283,17 @@ public sealed class ProductsController(
         return StatusCode(successStatus, ProductResponse.From(saved, storage));
     }
 
+    /// <summary>
+    /// Aplica só a diferença feita pelo lojista, para não desfazer a baixa de pedidos que chegaram
+    /// enquanto o formulário estava aberto.
+    /// </summary>
+    private static int StockAfterEdit(int quantity, int? previous, int? current)
+    {
+        return previous is not null && current is not null
+            ? Math.Clamp(current.Value + quantity - previous.Value, 0, ProductSizeRequest.MaxStock)
+            : quantity;
+    }
+
     private async Task<IReadOnlyList<ProductResponse>> ListAsync(
         Guid tenantId,
         bool onlyActive,
@@ -304,6 +343,10 @@ public sealed class ProductsController(
 
         product.IsActive = request.Ativo!.Value;
         product.IsClothing = request.IsVestuario ?? product.IsClothing;
+        if (product.IsClothing)
+        {
+            product.Stock = null;
+        }
         product.CategoryId = request.CategoriaId;
     }
 
@@ -344,6 +387,17 @@ public sealed class SaveProductRequest : IValidatableObject
 
     /// <summary>Tamanhos na ordem de exibição; obrigatórios quando o produto é vestuário.</summary>
     public IReadOnlyList<ProductSizeRequest>? Tamanhos { get; init; }
+
+    /// <summary>
+    /// Quantidade do produto que não é vestuário; nula vende sem controlar o estoque. Só é aplicada
+    /// quando <see cref="IsVestuario"/> é informado.
+    /// </summary>
+    [Range(0, ProductSizeRequest.MaxStock, ErrorMessage = "O estoque deve ficar entre 0 e 9999.")]
+    public int? Estoque { get; init; }
+
+    /// <summary>Estoque que o lojista via antes de editar. Nulo grava a quantidade como veio.</summary>
+    [Range(0, ProductSizeRequest.MaxStock)]
+    public int? EstoqueAnterior { get; init; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -390,6 +444,8 @@ public sealed class SaveProductRequest : IValidatableObject
 
 public sealed class ProductSizeRequest
 {
+    public const int MaxStock = 9999;
+
     [Required(ErrorMessage = "Informe o nome do tamanho.")]
     [RegularExpression(
         @"[\p{L}\p{N}][\p{L}\p{N} /.,+\-]{0,19}",
@@ -397,8 +453,12 @@ public sealed class ProductSizeRequest
     public string Nome { get; init; } = string.Empty;
 
     [Required(ErrorMessage = "Informe a quantidade disponível do tamanho.")]
-    [Range(0, 9999, ErrorMessage = "A quantidade do tamanho deve ficar entre 0 e 9999.")]
+    [Range(0, MaxStock, ErrorMessage = "A quantidade do tamanho deve ficar entre 0 e 9999.")]
     public int? Quantidade { get; init; }
+
+    /// <summary>Quantidade que o lojista via antes de editar. Nula grava a quantidade como veio.</summary>
+    [Range(0, MaxStock)]
+    public int? QuantidadeAnterior { get; init; }
 }
 
 public sealed record ProductSizeResponse(string Nome, int Quantidade)
@@ -406,7 +466,13 @@ public sealed record ProductSizeResponse(string Nome, int Quantidade)
     public static ProductSizeResponse From(ProductSize size) => new(size.Name, size.Stock);
 }
 
-public sealed record ProductSizesResponse(string ProdutoId, IReadOnlyList<ProductSizeResponse> Tamanhos);
+/// <param name="PrecoCentavos">Preço de venda, já com o desconto.</param>
+public sealed record CartProductResponse(
+    string ProdutoId,
+    int PrecoCentavos,
+    bool IsVestuario,
+    int? Estoque,
+    IReadOnlyList<ProductSizeResponse> Tamanhos);
 
 public sealed record ProductImageResponse(string Id, string Url, string MiniaturaUrl)
 {
@@ -432,6 +498,7 @@ public sealed record ProductResponse(
     bool Ativo,
     string? CategoriaId,
     bool IsVestuario,
+    int? Estoque,
     IReadOnlyList<ProductSizeResponse> Tamanhos)
 {
     public static ProductResponse From(Product product, ProductImageStorage storage)
@@ -452,6 +519,7 @@ public sealed record ProductResponse(
             product.IsActive,
             product.CategoryId?.ToString(),
             product.IsClothing,
+            product.Stock,
             product.Sizes.OrderBy(size => size.Position).Select(ProductSizeResponse.From).ToList());
     }
 }

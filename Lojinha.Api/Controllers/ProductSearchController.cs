@@ -81,7 +81,7 @@ public sealed partial class ProductSearchController(
             select match.*, image."Id" as "ImageId"
               from (
                 select "Id", "TenantId", "Name", "PriceCents", "DiscountPriceCents", "ImageUrl",
-                       "IsClothing", "CreatedAt",
+                       "IsClothing", "Stock", "CreatedAt",
                        case when "SearchName" like @nameStart then 0
                             when "SearchName" like @wordStart then 1
                             when {inName} then 2
@@ -131,6 +131,7 @@ public sealed record ProductSearchRow(
     string? ImageUrl,
     Guid? ImageId,
     bool IsClothing,
+    int? Stock,
     int Total);
 
 /// <param name="Total">Quantidade encontrada em todas as páginas.</param>
@@ -145,7 +146,8 @@ public sealed record ProductSearchItem(
     int? PrecoDescontoCentavos,
     string? ImagemUrl,
     bool Ativo,
-    bool IsVestuario)
+    bool IsVestuario,
+    int? Estoque)
 {
     public static ProductSearchItem From(ProductSearchRow row, ProductImageStorage storage)
     {
@@ -160,6 +162,7 @@ public sealed record ProductSearchItem(
             row.DiscountPriceCents,
             imageUrl,
             Ativo: true,
-            row.IsClothing);
+            row.IsClothing,
+            row.Stock);
     }
 }
