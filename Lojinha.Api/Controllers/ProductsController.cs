@@ -31,6 +31,37 @@ public sealed class ProductsController(
             : Ok(await ListAsync(tenant.Id, onlyActive: true, cancellationToken));
     }
 
+    /// <summary>
+    /// Tamanhos atuais dos produtos de vestuário informados, para conferir o carrinho.
+    /// Produtos inativos, de outra loja ou que não são vestuário ficam fora da resposta.
+    /// </summary>
+    [HttpGet("products/sizes")]
+    [ProducesResponseType<IReadOnlyList<ProductSizesResponse>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ListSizes(
+        string tenantSlug,
+        [FromQuery, MaxLength(100, ErrorMessage = "Consulte até 100 produtos por vez.")] Guid[] ids,
+        CancellationToken cancellationToken)
+    {
+        var products = await db.Products
+            .AsNoTracking()
+            .Where(product => ids.Contains(product.Id)
+                && product.IsActive
+                && product.IsClothing
+                && db.Tenants.Any(tenant => tenant.Id == product.TenantId && tenant.Slug == tenantSlug))
+            .Select(product => new
+            {
+                product.Id,
+                Sizes = product.Sizes.OrderBy(size => size.Position).ToList()
+            })
+            .ToListAsync(cancellationToken);
+        return Ok(products
+            .Select(product => new ProductSizesResponse(
+                product.Id.ToString(),
+                product.Sizes.Select(ProductSizeResponse.From).ToList()))
+            .ToList());
+    }
+
     [HttpGet("admin/products")]
     [Authorize(Policy = TenantAuthService.AdminPolicy)]
     [ProducesResponseType<IReadOnlyList<ProductResponse>>(StatusCodes.Status200OK)]
@@ -138,7 +169,7 @@ public sealed class ProductsController(
         return await SaveAsync(request, product, StatusCodes.Status200OK, cancellationToken);
     }
 
-    /// <summary>Grava o produto e troca suas imagens pelas recebidas, na mesma transação.</summary>
+    /// <summary>Grava o produto e troca suas imagens e tamanhos pelos recebidos, na mesma transação.</summary>
     private async Task<IActionResult> SaveAsync(
         SaveProductRequest request,
         Product product,
@@ -147,7 +178,31 @@ public sealed class ProductsController(
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         Apply(request, product);
+        if (request.IsVestuario is not null && db.Entry(product).State != EntityState.Added)
+        {
+            // Grava a linha mesmo sem mudança: isso a bloqueia e serializa a troca dos tamanhos abaixo.
+            db.Entry(product).Property(candidate => candidate.IsClothing).IsModified = true;
+        }
+
         await db.SaveChangesAsync(cancellationToken);
+
+        if (request.IsVestuario is { } isClothing)
+        {
+            await db.ProductSizes
+                .Where(size => size.ProductId == product.Id)
+                .ExecuteDeleteAsync(cancellationToken);
+            if (isClothing)
+            {
+                db.ProductSizes.AddRange(request.Tamanhos!.Select((size, index) => new ProductSize
+                {
+                    ProductId = product.Id,
+                    Name = size.Nome.Trim(),
+                    Position = (short)index,
+                    Stock = size.Quantidade!.Value
+                }));
+                await db.SaveChangesAsync(cancellationToken);
+            }
+        }
 
         var discarded = 0;
         if (request.ImagemIds is { } imageIds)
@@ -194,6 +249,8 @@ public sealed class ProductsController(
         var saved = await db.Products
             .AsNoTracking()
             .Include(candidate => candidate.Images)
+            .Include(candidate => candidate.Sizes)
+            .AsSplitQuery()
             .SingleAsync(candidate => candidate.Id == product.Id, cancellationToken);
         return StatusCode(successStatus, ProductResponse.From(saved, storage));
     }
@@ -206,6 +263,9 @@ public sealed class ProductsController(
         var products = await db.Products
             .AsNoTracking()
             .Include(product => product.Images)
+            .Include(product => product.Sizes)
+            // Uma consulta por lista; juntas, cada imagem se repetiria para cada tamanho.
+            .AsSplitQuery()
             .Where(product => product.TenantId == tenantId && (!onlyActive || product.IsActive))
             .OrderByDescending(product => product.CreatedAt)
             .ThenBy(product => product.Id)
@@ -243,6 +303,7 @@ public sealed class ProductsController(
         }
 
         product.IsActive = request.Ativo!.Value;
+        product.IsClothing = request.IsVestuario ?? product.IsClothing;
         product.CategoryId = request.CategoriaId;
     }
 
@@ -256,6 +317,7 @@ public sealed class SaveProductRequest : IValidatableObject
 {
     private const int MaxPriceCents = 99_999_999;
     private const int MaxImages = 8;
+    private const int MaxSizes = 30;
 
     [Required(ErrorMessage = "Informe o nome do produto.")]
     [StringLength(120, ErrorMessage = "O nome do produto deve ter até 120 caracteres.")]
@@ -276,6 +338,12 @@ public sealed class SaveProductRequest : IValidatableObject
     public bool? Ativo { get; init; }
 
     public Guid? CategoriaId { get; init; }
+
+    /// <summary>Nulo mantém a opção e os tamanhos atuais; falso apaga os tamanhos.</summary>
+    public bool? IsVestuario { get; init; }
+
+    /// <summary>Tamanhos na ordem de exibição; obrigatórios quando o produto é vestuário.</summary>
+    public IReadOnlyList<ProductSizeRequest>? Tamanhos { get; init; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -299,8 +367,46 @@ public sealed class SaveProductRequest : IValidatableObject
                 "A mesma imagem não pode aparecer duas vezes no produto.",
                 [nameof(ImagemIds)]);
         }
+
+        if (IsVestuario != true)
+        {
+            yield break;
+        }
+
+        if (Tamanhos is not { Count: > 0 and <= MaxSizes } || Tamanhos.Any(size => size is null))
+        {
+            yield return new ValidationResult(
+                $"Informe de 1 a {MaxSizes} tamanhos para o produto de vestuário.",
+                [nameof(Tamanhos)]);
+        }
+        else if (Tamanhos.DistinctBy(size => size.Nome.Trim().ToUpperInvariant()).Count() != Tamanhos.Count)
+        {
+            yield return new ValidationResult(
+                "O mesmo tamanho não pode aparecer duas vezes no produto.",
+                [nameof(Tamanhos)]);
+        }
     }
 }
+
+public sealed class ProductSizeRequest
+{
+    [Required(ErrorMessage = "Informe o nome do tamanho.")]
+    [RegularExpression(
+        @"[\p{L}\p{N}][\p{L}\p{N} /.,+\-]{0,19}",
+        ErrorMessage = "O tamanho deve ter até 20 letras ou números, como M, 42 ou 0-3 meses.")]
+    public string Nome { get; init; } = string.Empty;
+
+    [Required(ErrorMessage = "Informe a quantidade disponível do tamanho.")]
+    [Range(0, 9999, ErrorMessage = "A quantidade do tamanho deve ficar entre 0 e 9999.")]
+    public int? Quantidade { get; init; }
+}
+
+public sealed record ProductSizeResponse(string Nome, int Quantidade)
+{
+    public static ProductSizeResponse From(ProductSize size) => new(size.Name, size.Stock);
+}
+
+public sealed record ProductSizesResponse(string ProdutoId, IReadOnlyList<ProductSizeResponse> Tamanhos);
 
 public sealed record ProductImageResponse(string Id, string Url, string MiniaturaUrl)
 {
@@ -324,7 +430,9 @@ public sealed record ProductResponse(
     string? ImagemUrl,
     IReadOnlyList<ProductImageResponse> Imagens,
     bool Ativo,
-    string? CategoriaId)
+    string? CategoriaId,
+    bool IsVestuario,
+    IReadOnlyList<ProductSizeResponse> Tamanhos)
 {
     public static ProductResponse From(Product product, ProductImageStorage storage)
     {
@@ -342,6 +450,8 @@ public sealed record ProductResponse(
             images.Count > 0 ? images[0].MiniaturaUrl : product.ImageUrl,
             images,
             product.IsActive,
-            product.CategoryId?.ToString());
+            product.CategoryId?.ToString(),
+            product.IsClothing,
+            product.Sizes.OrderBy(size => size.Position).Select(ProductSizeResponse.From).ToList());
     }
 }

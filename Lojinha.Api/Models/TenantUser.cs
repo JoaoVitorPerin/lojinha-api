@@ -120,9 +120,25 @@ public sealed class Product
 
     public List<ProductImage> Images { get; set; } = [];
 
+    /// <summary>Vestuário é vendido por tamanho, com a quantidade controlada em <see cref="Sizes"/>.</summary>
+    public bool IsClothing { get; set; }
+
+    public List<ProductSize> Sizes { get; set; } = [];
+
     public bool IsActive { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class ProductSize
+{
+    public Guid ProductId { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    public short Position { get; set; }
+
+    public int Stock { get; set; }
 }
 
 public sealed class TenantHome

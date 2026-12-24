@@ -19,6 +19,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<ProductImage> ProductImages => Set<ProductImage>();
 
+    public DbSet<ProductSize> ProductSizes => Set<ProductSize>();
+
     public DbSet<TenantHome> TenantHomes => Set<TenantHome>();
 
     public DbSet<Category> Categories => Set<Category>();
@@ -108,6 +110,17 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
                 .WithMany()
                 .HasForeignKey(product => product.CategoryId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        builder.Entity<ProductSize>(entity =>
+        {
+            entity.ToTable("ProductSizes");
+            entity.HasKey(size => new { size.ProductId, size.Name });
+            entity.Property(size => size.Name).HasMaxLength(20);
+            entity.HasOne<Product>()
+                .WithMany(product => product.Sizes)
+                .HasForeignKey(size => size.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<TenantHome>(entity =>
