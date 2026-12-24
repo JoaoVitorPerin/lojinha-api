@@ -13,6 +13,7 @@ namespace Lojinha.Api.Controllers;
 [Route("api/tenants/{tenantSlug}")]
 public sealed class StoreController(
     AuthDbContext db,
+    StoreEditor editor,
     TenantAdminAccess adminAccess) : ControllerBase
 {
     [HttpGet]
@@ -54,10 +55,9 @@ public sealed class StoreController(
             return Forbid();
         }
 
-        request.ApplyTo(tenant);
-        await db.SaveChangesAsync(cancellationToken);
-
-        return Ok(StoreResponse.From(tenant));
+        return await editor.SaveAsync(tenant, request, cancellationToken) is { } error
+            ? Problem(statusCode: StatusCodes.Status400BadRequest, title: error)
+            : Ok(StoreResponse.From(tenant));
     }
 }
 
@@ -78,9 +78,16 @@ public class UpdateStoreRequest : IValidatableObject
     [StringLength(500, ErrorMessage = "O endereço do favicon deve ter até 500 caracteres.")]
     public string? FaviconUrl { get; init; }
 
+    /// <summary>Imagem recém-enviada para ser o logo; substitui <see cref="LogoUrl"/>.</summary>
+    public Guid? LogoImagemId { get; init; }
+
+    /// <summary>Imagem recém-enviada para ser o favicon; substitui <see cref="FaviconUrl"/>.</summary>
+    public Guid? FaviconImagemId { get; init; }
+
     [Required(ErrorMessage = "Informe as cores da loja.")]
     public StoreThemeRequest Tema { get; init; } = new();
 
+    /// <summary>Copia os campos simples; as imagens enviadas são tratadas por StoreEditor.</summary>
     public void ApplyTo(TenantRecord tenant)
     {
         tenant.Name = Nome.Trim();
@@ -106,14 +113,19 @@ public class UpdateStoreRequest : IValidatableObject
                 [nameof(Whatsapp)]);
         }
 
-        if (!ImageUrlValidator.IsAllowed(LogoUrl))
+        // Um Supabase local usa http://; os arquivos do próprio Storage são aceitos assim mesmo.
+        var storage = validationContext.GetRequiredService<ProductImageStorage>();
+        bool IsAllowed(string? url) =>
+            ImageUrlValidator.IsAllowed(url) || storage.IsPublicUrl(url!.Trim());
+
+        if (!IsAllowed(LogoUrl))
         {
             yield return new ValidationResult(
                 "O logo deve usar um endereço https:// ou um caminho iniciado por /.",
                 [nameof(LogoUrl)]);
         }
 
-        if (!ImageUrlValidator.IsAllowed(FaviconUrl))
+        if (!IsAllowed(FaviconUrl))
         {
             yield return new ValidationResult(
                 "O favicon deve usar um endereço https:// ou um caminho iniciado por /.",

@@ -102,6 +102,7 @@ public sealed class HomeController(
             .Where(image => imageIds.Contains(image.Id)
                 && image.TenantId == tenant.Id
                 && image.ProductId == null
+                && image.StoreTenantId == null
                 && image.DiscardedAt == null)
             .ExecuteUpdateAsync(
                 updates => updates.SetProperty(image => image.HomeTenantId, tenant.Id),

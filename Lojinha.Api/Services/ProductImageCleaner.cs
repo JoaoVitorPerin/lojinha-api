@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Lojinha.Api.Services;
 
 /// <summary>
-/// Apaga do Storage as imagens sem uso: logo após serem removidas de um produto ou banner e,
+/// Apaga do Storage as imagens sem uso: logo após serem removidas de um produto, banner ou loja e,
 /// periodicamente, as enviadas em cadastros que não foram concluídos.
 /// </summary>
 public sealed class ProductImageCleaner(
@@ -49,6 +49,7 @@ public sealed class ProductImageCleaner(
         await db.ProductImages
             .Where(image => image.ProductId == null
                 && image.HomeTenantId == null
+                && image.StoreTenantId == null
                 && image.DiscardedAt == null
                 && image.CreatedAt < unsavedLimit)
             .ExecuteUpdateAsync(

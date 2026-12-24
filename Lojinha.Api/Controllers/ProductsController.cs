@@ -18,9 +18,6 @@ public sealed class ProductsController(
     ProductImageCleaner cleaner,
     ILogger<ProductsController> logger) : ControllerBase
 {
-    // Folga para os cabeçalhos do multipart.
-    private const int MaxUploadBytes = ProductImageService.MaxFileBytes + 64 * 1024;
-
     [HttpGet("products")]
     [ProducesResponseType<IReadOnlyList<ProductResponse>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -81,11 +78,11 @@ public sealed class ProductsController(
 
     /// <summary>
     /// Recebe uma imagem ainda sem uso. Ela só é mantida se o seu ID for enviado ao salvar
-    /// um produto ou a página inicial; caso contrário, é apagada depois de uma hora.
+    /// um produto, a página inicial ou os dados da loja; caso contrário, é apagada depois de uma hora.
     /// </summary>
     [HttpPost("admin/products/images")]
     [Authorize(Policy = TenantAuthService.AdminPolicy)]
-    [RequestSizeLimit(MaxUploadBytes)]
+    [RequestSizeLimit(ImageUpload.MaxRequestBytes)]
     [ProducesResponseType<ProductImageResponse>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -101,33 +98,8 @@ public sealed class ProductsController(
             return Forbid();
         }
 
-        if (arquivo.Length is 0 or > ProductImageService.MaxFileBytes)
-        {
-            return Problem(
-                statusCode: StatusCodes.Status400BadRequest,
-                title: "A imagem deve ter até 10 MB.");
-        }
-
-        using var content = new MemoryStream((int)arquivo.Length);
-        await arquivo.CopyToAsync(content, cancellationToken);
-        try
-        {
-            var image = await images.StoreAsync(tenant.Id, content.ToArray(), cancellationToken);
-            return image is null
-                ? Problem(
-                    statusCode: StatusCodes.Status400BadRequest,
-                    title: "Envie uma imagem JPG, PNG ou WebP válida, com até 50 megapixels.")
-                : StatusCode(
-                    StatusCodes.Status201Created,
-                    ProductImageResponse.From(image, storage));
-        }
-        catch (HttpRequestException exception)
-        {
-            logger.LogError(exception, "Falha ao enviar imagem de produto ao Storage.");
-            return Problem(
-                statusCode: StatusCodes.Status502BadGateway,
-                title: "Não foi possível guardar a imagem. Tente novamente em instantes.");
-        }
+        return await this.ReceiveImageAsync(
+            tenant.Id, arquivo, images, storage, logger, cancellationToken);
     }
 
     [HttpPut("admin/products/{productId:guid}")]
@@ -197,6 +169,7 @@ public sealed class ProductsController(
                         && image.TenantId == product.TenantId
                         && image.DiscardedAt == null
                         && image.HomeTenantId == null
+                        && image.StoreTenantId == null
                         && (image.ProductId == null || image.ProductId == product.Id))
                     .ExecuteUpdateAsync(
                         updates => updates

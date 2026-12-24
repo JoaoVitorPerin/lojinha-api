@@ -134,7 +134,7 @@ public sealed class TenantHome
     public DateTimeOffset UpdatedAt { get; set; }
 }
 
-/// <summary>Imagem enviada pelo lojista, usada em um produto ou em um banner da página inicial.</summary>
+/// <summary>Imagem enviada pelo lojista, usada em um produto, em um banner da página inicial ou como logo ou favicon.</summary>
 public sealed class ProductImage
 {
     public Guid Id { get; set; }
@@ -144,6 +144,9 @@ public sealed class ProductImage
     public Guid? ProductId { get; set; }
 
     public Guid? HomeTenantId { get; set; }
+
+    /// <summary>Preenchido enquanto a imagem é o logo ou o favicon da loja.</summary>
+    public Guid? StoreTenantId { get; set; }
 
     public short Position { get; set; }
 

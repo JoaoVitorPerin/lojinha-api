@@ -31,6 +31,10 @@ public sealed class ProductImageStorage
 
     public string PublicUrl(string path) => $"{_publicBaseUrl}/{path}";
 
+    /// <summary>Indica se o endereço é de um arquivo deste bucket.</summary>
+    public bool IsPublicUrl(string url) =>
+        url.StartsWith($"{_publicBaseUrl}/", StringComparison.OrdinalIgnoreCase);
+
     public async Task UploadAsync(string path, byte[] webp, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"object/{Bucket}/{path}")

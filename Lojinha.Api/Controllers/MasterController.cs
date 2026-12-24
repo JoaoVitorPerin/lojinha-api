@@ -20,6 +20,9 @@ public sealed class MasterController(
     AuthDbContext db,
     PlatformAdminAuth auth,
     TenantAuthService tenantAuth,
+    StoreEditor editor,
+    ProductImageService images,
+    ProductImageStorage storage,
     TenantSuspension suspension,
     ILogger<MasterController> logger) : ControllerBase
 {
@@ -132,13 +135,37 @@ public sealed class MasterController(
             return TenantNotFound();
         }
 
-        request.ApplyTo(tenant);
-        await db.SaveChangesAsync(cancellationToken);
+        if (await editor.SaveAsync(tenant, request, cancellationToken) is { } error)
+        {
+            return Problem(statusCode: StatusCodes.Status400BadRequest, title: error);
+        }
+
         logger.LogInformation(
             "Loja {TenantId} editada pela conta master {AdminId}.",
             tenantId,
             User.FindFirstValue("sub"));
         return Ok(StoreResponse.From(tenant));
+    }
+
+    /// <summary>
+    /// Recebe um logo ou favicon ainda sem uso. É apagado depois de uma hora se o seu ID não for
+    /// enviado ao editar a loja.
+    /// </summary>
+    [HttpPost("tenants/{tenantId:guid}/images")]
+    [RequestSizeLimit(ImageUpload.MaxRequestBytes)]
+    [ProducesResponseType<ProductImageResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> UploadImage(
+        Guid tenantId,
+        IFormFile arquivo,
+        CancellationToken cancellationToken)
+    {
+        return await db.Tenants.AnyAsync(tenant => tenant.Id == tenantId, cancellationToken)
+            ? await this.ReceiveImageAsync(
+                tenantId, arquivo, images, storage, logger, cancellationToken)
+            : TenantNotFound();
     }
 
     /// <summary>
@@ -265,6 +292,13 @@ public sealed class CreateTenantRequest : UpdateStoreRequest
         foreach (var error in base.Validate(validationContext))
         {
             yield return error;
+        }
+
+        if (LogoImagemId is not null || FaviconImagemId is not null)
+        {
+            yield return new ValidationResult(
+                "As imagens pertencem a uma loja; envie-as depois do cadastro.",
+                [nameof(LogoImagemId)]);
         }
 
         if (!Regex.IsMatch(Slug, @"^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?\z"))
