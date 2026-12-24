@@ -23,6 +23,8 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
 
     public DbSet<Order> Orders => Set<Order>();
 
+    public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
+
     public DbSet<TenantHome> TenantHomes => Set<TenantHome>();
 
     public DbSet<Category> Categories => Set<Category>();
@@ -154,6 +156,24 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options)
                 .WithMany()
                 .HasForeignKey(item => item.ProductId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        builder.Entity<ProductReview>(entity =>
+        {
+            entity.ToTable("ProductReviews");
+            entity.HasKey(review => review.Id);
+            entity.Property(review => review.Id).ValueGeneratedNever();
+            entity.Property(review => review.Title).HasMaxLength(100).IsRequired();
+            entity.Property(review => review.Comment).HasMaxLength(1000);
+            entity.Property(review => review.AuthorName).HasMaxLength(50);
+            entity.HasIndex(review => new { review.UserId, review.ProductId })
+                .IsUnique()
+                .HasDatabaseName("UX_ProductReviews_UserId_ProductId");
+            entity.HasIndex(review => new { review.TenantId, review.Id });
+            entity.HasOne<Product>()
+                .WithMany()
+                .HasForeignKey(review => review.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<TenantHome>(entity =>

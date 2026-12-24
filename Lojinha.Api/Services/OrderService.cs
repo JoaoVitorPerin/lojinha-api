@@ -258,26 +258,10 @@ public sealed class OrderService(AuthDbContext db, ProductImageStorage storage)
         CancellationToken cancellationToken)
     {
         // A foto é a atual do produto: a da época da compra pode já ter sido apagada do Storage.
-        var productIds = orders.SelectMany(order => order.Items).Select(item => item.ProductId).Distinct().ToList();
-        var images = await db.Products
-            .AsNoTracking()
-            .Where(product => productIds.Contains(product.Id))
-            .Select(product => new
-            {
-                product.Id,
-                product.TenantId,
-                product.ImageUrl,
-                ImageId = product.Images
-                    .OrderBy(image => image.Position)
-                    .Select(image => (Guid?)image.Id)
-                    .FirstOrDefault()
-            })
-            .ToDictionaryAsync(
-                product => product.Id,
-                product => product.ImageId is { } imageId
-                    ? storage.PublicUrl(new ProductImage { Id = imageId, TenantId = product.TenantId }.ThumbnailPath)
-                    : product.ImageUrl,
-                cancellationToken);
+        var products = await db.LoadPreviewsAsync(
+            storage,
+            orders.SelectMany(order => order.Items).Select(item => item.ProductId).OfType<Guid>().Distinct().ToList(),
+            cancellationToken);
 
         return orders.Select(order => new OrderResponse(
             order.Id,
@@ -290,7 +274,7 @@ public sealed class OrderService(AuthDbContext db, ProductImageStorage storage)
                 item.SizeName,
                 item.UnitPriceCents,
                 item.Quantity,
-                item.ProductId is { } productId ? images.GetValueOrDefault(productId) : null)).ToList(),
+                item.ProductId is { } productId ? products.GetValueOrDefault(productId)?.ImageUrl : null)).ToList(),
             JsonSerializer.Deserialize<OrderAddress>(order.Address, JsonSerializerOptions.Web)!,
             order.TotalCents,
             withCustomer ? new OrderCustomerResponse(order.CustomerName, order.CustomerPhone) : null)).ToList();
