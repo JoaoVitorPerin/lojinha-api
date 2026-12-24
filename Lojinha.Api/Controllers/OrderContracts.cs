@@ -77,6 +77,10 @@ public sealed class OrderFilter
 
 public sealed record OrderPageResponse(IReadOnlyList<OrderResponse> Itens, bool TemMais);
 
+/// <param name="UltimoNumero">Número do pedido mais recente; zero se a loja ainda não tem pedidos.</param>
+/// <param name="Aguardando">Quantos pedidos ainda esperam uma ação da loja.</param>
+public sealed record OrderSummaryResponse(int UltimoNumero, int Aguardando);
+
 /// <param name="Cliente">Só no painel da loja.</param>
 public sealed record OrderResponse(
     Guid Id,

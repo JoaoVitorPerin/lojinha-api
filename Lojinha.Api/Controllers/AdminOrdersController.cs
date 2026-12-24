@@ -1,7 +1,9 @@
 using Lojinha.Api.Data;
+using Lojinha.Api.Models;
 using Lojinha.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Lojinha.Api.Controllers;
 
@@ -30,6 +32,24 @@ public sealed class AdminOrdersController(
                 filter,
                 withCustomer: true,
                 cancellationToken));
+    }
+
+    /// <summary>Resumo leve que o painel aberto consulta para avisar a chegada de pedidos.</summary>
+    [HttpGet("summary")]
+    [ProducesResponseType<OrderSummaryResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> Summary(string tenantSlug, CancellationToken cancellationToken)
+    {
+        var tenant = await adminAccess.FindTenantAsync(User, tenantSlug, cancellationToken);
+        if (tenant is null)
+        {
+            return Forbid();
+        }
+
+        var tenantOrders = db.Orders.Where(order => order.TenantId == tenant.Id);
+        return Ok(new OrderSummaryResponse(
+            await tenantOrders.MaxAsync(order => (int?)order.Number, cancellationToken) ?? 0,
+            await tenantOrders.CountAsync(order => order.Status == OrderStatus.Pending, cancellationToken)));
     }
 
     /// <summary>Muda a situação do pedido. Cancelar devolve o estoque e não pode ser desfeito.</summary>
